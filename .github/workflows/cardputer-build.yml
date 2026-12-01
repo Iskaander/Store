@@ -1,0 +1,139 @@
+name: Build patched store
+
+# Builds M5CardputerZero-AppStore from this fork against a released launcher
+# version and publishes it as a release named store-for-<launcher tag>.
+# cardputer/store-patch.sh on the device picks the release matching its
+# installed applaunch version, so a build only ever runs next to the launcher
+# it was built for.
+
+on:
+  workflow_dispatch:
+    inputs:
+      launcher_tag:
+        description: "Launcher release tag, e.g. launcher-v0.6.111 (empty = latest)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths-ignore: ["README.md", "cardputer/README.md", "cardputer/screenshots/**"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Pick launcher version
+        id: ver
+        run: |
+          tag="${{ inputs.launcher_tag }}"
+          if [ -z "$tag" ]; then
+            tag=$(gh api repos/CardputerZero/launcher/releases/latest --jq .tag_name)
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#launcher-v}" >> "$GITHUB_OUTPUT"
+          echo "Building for $tag"
+
+      - name: Check out launcher
+        uses: actions/checkout@v4
+        with:
+          repository: CardputerZero/launcher
+          ref: ${{ steps.ver.outputs.tag }}
+          path: launcher
+
+      - name: Check out this store
+        uses: actions/checkout@v4
+        with:
+          path: launcher/projects/AppStore
+          fetch-depth: 0
+
+      - name: Make sure this fork is based on the store that launcher ships
+        run: |
+          pinned=$(git -C launcher ls-tree HEAD projects/AppStore | awk '{print $3}')
+          echo "Launcher pins store $pinned"
+          cd launcher/projects/AppStore
+          git fetch -q https://github.com/CardputerZero/Store.git "$pinned" || true
+          if ! git merge-base --is-ancestor "$pinned" HEAD; then
+            echo "::error::This fork is not rebased on store $pinned used by ${{ steps.ver.outputs.tag }}. Rebase first."
+            exit 1
+          fi
+          echo "pinned=$pinned" >> "$GITHUB_ENV"
+
+      - name: Apply launcher patches
+        run: |
+          for p in launcher/projects/AppStore/cardputer/patches/*.patch; do
+            echo "Applying $p"
+            git -C launcher apply --verbose "$GITHUB_WORKSPACE/$p"
+          done
+
+      - name: Init SDK
+        run: git -C launcher submodule update --init --depth=1 SDK
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+            libfreetype-dev libpng-dev
+          pip install scons parse requests tqdm
+
+      - name: SDK BSP version
+        id: sdk
+        run: echo "ver=$(tr -d '[:space:]' < launcher/ext_components/cp0_lvgl/sdk_version.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache SDK BSP
+        uses: actions/cache@v4
+        with:
+          path: launcher/SDK/github_source/static_lib_${{ steps.sdk.outputs.ver }}
+          key: sdk-bsp-${{ steps.sdk.outputs.ver }}
+
+      - name: Pre-download C-Thread-Pool
+        run: |
+          DEST=launcher/SDK/github_source/C-Thread-Pool
+          if [ ! -d "$DEST" ]; then
+            for i in 1 2 3; do
+              curl -fsSL -o /tmp/ctp.zip https://github.com/Pithikos/C-Thread-Pool/archive/refs/heads/master.zip && break
+              sleep 5
+            done
+            unzip -q /tmp/ctp.zip -d /tmp/ctp
+            mv /tmp/ctp/C-Thread-Pool-master "$DEST"
+          fi
+
+      - name: Build store
+        run: |
+          cd launcher/projects/AppStore
+          rm -rf build dist
+          export CardputerZero=y
+          export CONFIG_REPO_AUTOMATION=y
+          scons -j$(nproc)
+          ls -la dist
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp launcher/projects/AppStore/dist/M5CardputerZero-AppStore out/
+          cd out
+          sha256sum M5CardputerZero-AppStore > M5CardputerZero-AppStore.sha256
+          {
+            echo "launcher=${{ steps.ver.outputs.version }}"
+            echo "launcher_tag=${{ steps.ver.outputs.tag }}"
+            echo "upstream_store=$pinned"
+            echo "store=$GITHUB_SHA"
+          } > build-info.txt
+          cat build-info.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-for-${{ steps.ver.outputs.tag }}
+          path: out/*
+
+      - name: Publish release
+        run: |
+          rel="store-for-${{ steps.ver.outputs.tag }}"
+          gh release delete "$rel" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$rel" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Store for ${{ steps.ver.outputs.tag }}" \
+            --notes "Patched store built for applaunch ${{ steps.ver.outputs.version }}. Install with cardputer/store-patch.sh." \
+            out/*
