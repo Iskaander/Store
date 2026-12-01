@@ -19,6 +19,7 @@ STATE_DIR="/var/lib/store-patch"
 SELF="/usr/local/sbin/store-patch"
 HOOK="/etc/dpkg/dpkg.cfg.d/store-patch"
 DESKTOP="/usr/share/APPLaunch/applications/store-patch.desktop"
+SUDOERS="/etc/sudoers.d/store-patch"
 
 log() { echo "store-patch: $*"; }
 
@@ -87,6 +88,15 @@ Icon=share/images/appstore.png
 Terminal=true
 StartupNotify=false
 EOF
+    # Let the user run just this script as root without a password, so updating the
+    # patch does not need it. Nothing else changes in sudo.
+    user="${SUDO_USER:-pi}"
+    if [ "$user" != root ]; then
+        echo "$user ALL=(root) NOPASSWD: $SELF" > "$tmp/sudoers"
+        if visudo -cf "$tmp/sudoers" >/dev/null; then
+            install -m 0440 "$tmp/sudoers" "$SUDOERS"
+        fi
+    fi
     log "done, reopen the store to use it"
 }
 
@@ -106,7 +116,7 @@ cmd_remove() {
         rm -f "$BIN"
         dpkg-divert --local --rename --divert "$STOCK" --remove "$BIN"
     fi
-    rm -f "$HOOK" "$DESKTOP" "$SELF"
+    rm -f "$HOOK" "$DESKTOP" "$SUDOERS" "$SELF"
     rm -rf "$STATE_DIR"
     log "stock store restored"
 }
