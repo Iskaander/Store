@@ -107,7 +107,10 @@ jobs:
           rm -rf build dist
           export CardputerZero=y
           export CONFIG_REPO_AUTOMATION=y
-          scons -j$(nproc)
+          # The SDK sysroot (freetype headers etc.) is downloaded during the first
+          # scons run, after the include paths were already decided. Upstream CI
+          # never hits this because APPLaunch is built first. Run again if needed.
+          scons -j$(nproc) || { echo "Retrying with the sysroot in place"; scons -j$(nproc); }
           ls -la dist
 
       - name: Package
