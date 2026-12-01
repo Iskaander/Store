@@ -1,3 +1,31 @@
+# Store (my fork)
+
+A few changes to the CardputerZero app store that made it nicer to use on my device:
+
+- the catalog shows the description right away, no need to open every app and scroll
+- the store opens in seconds instead of minutes (one `dpkg-query` instead of one per app)
+- the sudo password is asked once while the store is open, not for every install
+- the auto region no longer picks the China mirror because of a stale /etc/timezone
+
+![catalog](cardputer/screenshots/catalog.png)
+
+## Install
+
+On the Cardputer:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Iskaander/Store/main/cardputer/store-patch.sh -o /tmp/store-patch.sh
+sudo sh /tmp/store-patch.sh install
+```
+
+It downloads the build made for your applaunch version and moves the stock store aside with `dpkg-divert`, so nothing from the package gets overwritten. After an applaunch update the stock store comes back on its own; open "Store Patch" in the launcher to get the patched one again once there's a build for the new version (Actions builds it from the latest launcher release).
+
+To go back to the stock store: `sudo store-patch remove`.
+
+The upstream changes are proposed in CardputerZero/Store#7, #13, #14 and CardputerZero/launcher#294.
+
+---
+
 # CardputerZero AppStore
 
 Device-side APPLaunch application for browsing CardputerZero registries and installing apps from online registry metadata.
