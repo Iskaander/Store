@@ -38,10 +38,12 @@ need_root() {
 }
 
 put_stock_back() {
-    # Called from the dpkg hook: no dpkg-divert here (dpkg may still hold its lock),
-    # just copy the stock binary over ours. The diversion stays in place.
-    [ -f "$STOCK" ] || return 0
-    cp "$STOCK" "$BIN.new" && chmod 0755 "$BIN.new" && mv -f "$BIN.new" "$BIN"
+    # Also called from the dpkg hook: no dpkg-divert here (dpkg may still hold
+    # its lock), just copy the stock binary over ours. The diversion stays.
+    [ -f "$STOCK" ] || return 1
+    cp "$STOCK" "$BIN.new" || return 1
+    chmod 0755 "$BIN.new" || return 1
+    mv -f "$BIN.new" "$BIN" || return 1
     echo stock > "$STATE_DIR/active"
 }
 
@@ -100,21 +102,30 @@ EOF
     log "done, reopen the store to use it"
 }
 
+# dpkg post-invoke hook. Keeps $BIN in step with the stock binary that dpkg
+# writes to $STOCK, unless our build for this exact version is active.
 cmd_check() {
-    [ -f "$STATE_DIR/launcher" ] || return 0
-    [ "$(cat "$STATE_DIR/active" 2>/dev/null)" = patched ] || return 0
-    version=$(launcher_version)
-    if [ "$version" != "$(cat "$STATE_DIR/launcher")" ]; then
-        put_stock_back
-        logger -t store-patch "applaunch is now $version, stock store restored" 2>/dev/null || true
-        log "applaunch changed to $version, stock store restored (run Store Patch to update)"
+    [ -f "$STATE_DIR/active" ] || return 0
+    active=$(cat "$STATE_DIR/active")
+    if [ "$active" = patched ]; then
+        [ "$(launcher_version)" != "$(cat "$STATE_DIR/launcher" 2>/dev/null)" ] || return 0
+        log "applaunch changed to $(launcher_version), stock store restored (run Store Patch to update)"
+    else
+        # Stock is active: follow every update and rollback of the package.
+        ! cmp -s "$STOCK" "$BIN" || return 0
     fi
+    put_stock_back || { log "could not copy the stock store into place"; return 1; }
+    logger -t store-patch "applaunch $(launcher_version): stock store in place" 2>/dev/null || true
 }
 
 cmd_remove() {
     if is_diverted; then
-        rm -f "$BIN"
-        dpkg-divert --local --rename --divert "$STOCK" --remove "$BIN"
+        # Put the stock binary in place before touching the diversion, so the
+        # store binary never goes missing even if dpkg-divert fails.
+        put_stock_back || { log "stock store missing, nothing changed"; return 1; }
+        dpkg-divert --local --no-rename --remove "$BIN" ||
+            { log "dpkg is busy, the stock store is in place; run remove again later to finish"; return 1; }
+        rm -f "$STOCK"
     fi
     rm -f "$HOOK" "$DESKTOP" "$SUDOERS" "$SELF"
     rm -rf "$STATE_DIR"
@@ -134,7 +145,7 @@ pause="no"
 case "$action" in
     install) need_root "$@"; status=0; cmd_install || status=$? ;;
     remove)  need_root "$@"; status=0; cmd_remove || status=$? ;;
-    check)   cmd_check; exit 0 ;;
+    check)   cmd_check || true; exit 0 ;;
     status)  cmd_status; exit 0 ;;
     *) echo "usage: $0 install|remove|status"; exit 2 ;;
 esac
