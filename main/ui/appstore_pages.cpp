@@ -621,18 +621,18 @@ void CatalogDisplayPage::render(const PageRenderContext &context,
                       0xFFFFFF, title_marquee_, model.name);
 
         // Package facts under the icon: small, one per line.
-        const lv_font_t *facts_font = store_font("", 12);
+        const lv_font_t *facts_font = store_font("", 12, true);
         const int facts_step = facts_font->line_height + 1;
         int facts_y = 94;
         label(root, model.version, kFactsX, facts_y, kFactsWidth, facts_font->line_height,
-              store_font(model.version, 12), kVersionColor, LV_LABEL_LONG_DOT);
+              store_font(model.version, 12, true), kVersionColor, LV_LABEL_LONG_DOT);
         facts_y += facts_step;
         marquee_label(root, model.author, kFactsX, facts_y, kFactsWidth,
-                      facts_font->line_height, store_font(model.author, 12),
+                      facts_font->line_height, store_font(model.author, 12, true),
                       kMaintainerColor, author_marquee_, model.name + model.author);
         facts_y += facts_step;
         label(root, model.size, kFactsX, facts_y, kFactsWidth, facts_font->line_height,
-              store_font(model.size, 12), kSizeColor, LV_LABEL_LONG_DOT);
+              store_font(model.size, 12, true), kSizeColor, LV_LABEL_LONG_DOT);
         facts_y += facts_step;
         if (model.update_available && facts_y + 11 <= kBottomY)
             label(root, "UPDATE", kFactsX, facts_y, kFactsWidth, 11,
@@ -643,8 +643,8 @@ void CatalogDisplayPage::render(const PageRenderContext &context,
         const std::string description = model.description.empty() ? "No description" :
                                                                       model.description;
         lv_obj_t *text = label(root, description, ch::kRightX, kDescriptionY, ch::kRightWidth,
-                               description_bottom - kDescriptionY, store_font(description, 12),
-                               model.description.empty() ? 0x6E7681 : 0xC9D1D9,
+                               description_bottom - kDescriptionY, store_font(description, 13),
+                               model.description.empty() ? 0x6E7681 : 0xE6EDF3,
                                LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_line_space(text, 1, 0);
     }
@@ -769,7 +769,7 @@ void AppDetailPage::render(const PageRenderContext &context, const AppDetailView
 
     // Description first: it is what you open the page for.
     lv_obj_t *description = label(document, model.description, 10, y, 300, LV_SIZE_CONTENT,
-                                  store_font(model.description, 12), 0xC9D1D9,
+                                  store_font(model.description, 13), 0xE6EDF3,
                                   LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_line_space(description, 2, 0);
     lv_obj_update_layout(description);

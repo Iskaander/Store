@@ -30,6 +30,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <sys/file.h>
 #include <pwd.h>
 #ifdef __linux__
@@ -1053,15 +1054,55 @@ struct PackageState {
     bool known = false;
 };
 
+// While set, package_state() answers from one dpkg-query snapshot instead of starting
+// a dpkg-query per package. Only the read-only summary uses it: with ~300 catalog apps
+// the per-package queries took well over a minute on a Cardputer Zero.
+const std::unordered_map<std::string, std::string> *g_package_snapshot = nullptr;
+
+class PackageSnapshotScope {
+public:
+    PackageSnapshotScope()
+    {
+        auto [rc, output] = capture(
+            {"dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\t${Version}\n"},
+            16 * 1024 * 1024);
+        if (rc != 0) return; // Fall back to per-package queries.
+        std::istringstream lines(output);
+        std::string line;
+        while (std::getline(lines, line)) {
+            const size_t tab = line.find('\t');
+            if (tab == std::string::npos || tab == 0) continue;
+            // Keep the first entry, like dpkg-query -W <name> does for multi-arch names.
+            snapshot_.emplace(line.substr(0, tab), line.substr(tab + 1));
+        }
+        g_package_snapshot = &snapshot_;
+    }
+    ~PackageSnapshotScope() { g_package_snapshot = nullptr; }
+    PackageSnapshotScope(const PackageSnapshotScope &) = delete;
+    PackageSnapshotScope &operator=(const PackageSnapshotScope &) = delete;
+
+private:
+    std::unordered_map<std::string, std::string> snapshot_;
+};
+
 PackageState package_state(const std::string &package)
 {
     if (package.empty()) return {false, "", true};
-    auto [rc, output] = capture({"dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}", package}, 8192);
-    if (rc != 0) {
-        // dpkg-query exits 1 when the package is not known to dpkg.  The
-        // accompanying message is translated (e.g. under zh_CN.UTF-8), so the
-        // exit code is the only stable signal.
-        return {false, "", rc == 1};
+    std::string output;
+    if (g_package_snapshot) {
+        const auto found = g_package_snapshot->find(package);
+        // Unknown to dpkg: the same answer as dpkg-query exiting 1 below.
+        if (found == g_package_snapshot->end()) return {false, "", true};
+        output = found->second;
+    } else {
+        auto [rc, queried] = capture({"dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}", package}, 8192);
+        if (rc != 0) {
+            // dpkg-query exits 1 when the package is not known to dpkg.  The
+            // accompanying message is translated (e.g. under zh_CN.UTF-8), so the
+            // exit code is the only stable signal.
+            return {false, "", rc == 1};
+        }
+        output = std::move(queried);
     }
     size_t tab = output.find('\t');
     std::string status = tab == std::string::npos ? output : output.substr(0, tab);
@@ -2337,6 +2378,7 @@ std::string dispatch(const std::vector<std::string> &args, int &rc)
     if (command == "--summary" || command == "--summary-sync-if-empty") {
         reconcile_pending();
         if (command == "--summary-sync-if-empty" && load_records(false).empty()) sync_all();
+        PackageSnapshotScope package_snapshot;
         return summary_output();
     }
     if (command == "--registries") return registries_output();
